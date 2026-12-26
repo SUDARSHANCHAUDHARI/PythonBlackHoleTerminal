@@ -30,7 +30,7 @@ function fail2(msg) {
   console.error(msg);
   process.exit(2);
 }
-if (!existsSync(page)) fail2(`Twin page not found: ${page}\nCheck out ThreeJSBlackHole next to PythonProjects (sudarshan_repos/ThreeJS/).`);
+if (!existsSync(page)) fail2(`Twin page not found: ${page}\nCheck out ThreeJSBlackHole at ../../ThreeJS/ThreeJSBlackHole, relative to this repository.`);
 if (!existsSync(vendor)) fail2(`three.js r170 not found: ${vendor}\nFetch it as ThreeJSBlackHole/AGENTS.md says (checks/vendor/ is not committed there).`);
 const THREE = await import(vendor);
 const three = readFileSync(vendor, 'utf8');
