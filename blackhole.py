@@ -96,16 +96,16 @@ R_IN = 3.0                                   # l.189  innermost stable circular 
 R_OUT = 14.0                                 # l.190
 T_PEAK = 14000.0                             # l.191  hottest ring of the disk, in kelvin
 SKY_GAIN = 2.0                               # l.199
-BLOOM_ARGS = (256, 256, 0.8, 0.6, 0.6)       # l.365  UnrealBloomPass(Vector2(256, 256), strength, radius, threshold)
-QUALITY = {                                  # l.370-386  pixel ratio, step size (fraction of r), step cap, probe rays
-    "fast": {"pr": lambda window: 0.5, "k": 0.12, "steps": 220, "probe": 0},
-    "balanced": {"pr": lambda window: 1, "k": 0.08, "steps": 360, "probe": 0},
-    "sharp": {"pr": lambda window: min(max(window["devicePixelRatio"] or 1, 1.5), 2), "k": 0.06, "steps": 500, "probe": 1},
+BLOOM_ARGS = (256, 256, 0.8, 0.6, 0.6)       # l.404  UnrealBloomPass(Vector2(256, 256), strength, radius, threshold)
+QUALITY = {                                  # l.409-426  pixel ratio, step size (fraction of r), step cap, probe rays, edge rays
+    "fast": {"pr": lambda window: 0.5, "k": 0.12, "steps": 220, "probe": 0, "edgeAA": 0},
+    "balanced": {"pr": lambda window: 1, "k": 0.08, "steps": 360, "probe": 0, "edgeAA": 1},
+    "sharp": {"pr": lambda window: min(max(window["devicePixelRatio"] or 1, 1.5), 2), "k": 0.06, "steps": 500, "probe": 1, "edgeAA": 1},
 }
-STATE = {"az": 0.6, "el": 0.12, "dist": 22, "speed": 1, "quality": "balanced", "gasTime": 0, "lastInput": -1e9}   # l.387
-DIST_MIN, DIST_MAX, EL_MAX = 6, 60, 1.45     # l.388
-GAS_K_IN = 0.7071 * math.pow(3, -1.5)        # l.396
-GAS_WRAP = (216 * 2 * math.pi) / GAS_K_IN    # l.397  a whole number of inner-edge turns, about 2.8 hours
+STATE = {"az": 0.6, "el": 0.12, "dist": 22, "speed": 1, "quality": "balanced", "gasTime": 0, "lastInput": -1e9}   # l.427
+DIST_MIN, DIST_MAX, EL_MAX = 6, 60, 1.45     # l.428
+GAS_K_IN = 0.7071 * math.pow(3, -1.5)        # l.436
+GAS_WRAP = (216 * 2 * math.pi) / GAS_K_IN    # l.437  a whole number of inner-edge turns, about 2.8 hours
 # The panel's markup (l.113-142): the buttons' aria-pressed, the range inputs' value and the outputs' text.
 PRESSED = {"disk-on": "true", "disk-off": "false", "dop-on": "true", "dop-off": "false",
            "q-fast": "false", "q-bal": "true", "q-sharp": "false"}
@@ -190,7 +190,7 @@ def smoothstep(e0, e1, x):
     return t * t * (3.0 - 2.0 * t)
 
 
-# ---- the fragment shader (l.180-334), one function per GLSL function, vectors as separate components ----
+# ---- the fragment shader (l.180-372), one function per GLSL function, vectors as separate components ----
 def hash13(px, py, pz):                                              # l.201
     px = fract(px * 0.1031)
     py = fract(py * 0.1031)
@@ -317,7 +317,7 @@ def normalize3(x, y, z):
     return x / n, y / n, z / n
 
 
-def frag_main(u, vuvx, vuvy, sky):                                   # l.286-333
+def frag_main(u, vuvx, vuvy, sky):                                   # l.286-371
     """gl_FragColor.rgb for one pixel and whether its ray fell in. sky(dir, dx, dy) stands in for the cube-map read;
     dx and dy are None for textureCube and the measured gradients for textureCubeGradEXT."""
     ndcx, ndcy = vuvx * 2.0 - 1.0, vuvy * 2.0 - 1.0
@@ -341,38 +341,66 @@ def frag_main(u, vuvx, vuvy, sky):                                   # l.286-333
         s = sky(d, None, None)
     if not captured:
         col = (col[0] + (1.0 - A) * s[0] * SKY_GAIN, col[1] + (1.0 - A) * s[1] * SKY_GAIN, col[2] + (1.0 - A) * s[2] * SKY_GAIN)
+    if u["uEdgeAA"] > 0.5:                                           # l.339-369  four sub-pixel rays along the edge and the ring
+        rdx, rdy, rdz = ray_for(u, ndcx, ndcy)
+        cx, cy, cz = u["uCamPos"]
+        d = math.sqrt(cx * cx + cy * cy + cz * cz)
+        px_b = d * 2.0 * u["uTanHalf"] / u["uRes"][1]                # one device pixel, in units of impact parameter
+        hx, hy, hz = cy * rdz - rdy * cz, cz * rdx - rdz * cx, cx * rdy - rdx * cy
+        off = math.sqrt(hx * hx + hy * hy + hz * hz) - 1 / math.sqrt(4.0 / 27.0 + 1.0 / (d * d * d))
+        if cx * rdx + cy * rdy + cz * rdz < 0.0 and off > -1.5 * px_b and off < 6.0 * px_b:
+            pxx, pxy = 2.0 / u["uRes"][0], 2.0 / u["uRes"][1]
+            s_dir, s_col, s_in = [], [], []
+            for i in range(4):
+                ox, oy = 0.25 if i == 1 or i == 3 else -0.25, 0.25 if i > 1 else -0.25
+                fell, v, c, a = trace(u, *ray_for(u, ndcx + ox * pxx, ndcy + oy * pxy), True, (0.0, 0.0, 0.0), 0.0)
+                s_in.append(fell)
+                s_dir.append(cube_dir(*normalize3(*v)))
+                s_col.append((c[0], c[1], c[2], a))
+            col = (0.0, 0.0, 0.0)
+            for i in range(4):
+                s = s_col[i][:3]
+                if not s_in[i]:
+                    h = 1 if i == 0 else 0 if i == 1 else 3 if i == 2 else 2     # neighbour across
+                    w = i + 2 if i < 2 else i - 2                                # neighbour above or below
+                    di, dh, dw = s_dir[i], s_dir[h], s_dir[w]
+                    gx = (2.0, 2.0, 2.0) if s_in[h] else (dh[0] - di[0], dh[1] - di[1], dh[2] - di[2])
+                    gy = (2.0, 2.0, 2.0) if s_in[w] else (dw[0] - di[0], dw[1] - di[1], dw[2] - di[2])
+                    t, k = sky(di, gx, gy), 1.0 - s_col[i][3]
+                    s = (s[0] + k * t[0] * SKY_GAIN, s[1] + k * t[1] * SKY_GAIN, s[2] + k * t[2] * SKY_GAIN)
+                col = (col[0] + s[0] * 0.25, col[1] + s[1] * 0.25, col[2] + s[2] * 0.25)
     return col, captured
 
 
 class Page:
-    """The page's script state and functions (l.161-553), in its order. `now` stands in for performance.now()."""
+    """The page's script state and functions (l.161-594), in its order. `now` stands in for performance.now()."""
 
     def __init__(self, width, height, device_pixel_ratio=1, reduce_motion=False, now=0.0):
         self.window = {"innerWidth": width, "innerHeight": height, "devicePixelRatio": device_pixel_ratio}
         self.renderer = {"toneMappingExposure": TONE_MAPPING_EXPOSURE, "pixelRatio": None, "size": None}   # l.164-170
         self.reduce_motion = reduce_motion                                                                 # l.171
-        self.uniforms = {                                                                                  # l.337-350
+        self.uniforms = {                                                                                  # l.375-389
             "uCamPos": Vec3(), "uRight": Vec3(), "uUp": Vec3(), "uFwd": Vec3(),
             "uTanHalf": 1, "uAspect": 1, "uTime": 0, "uDisk": 1, "uDoppler": 1,
-            "uStepK": 0.08, "uEscape2": 1600, "uMaxSteps": 360, "uProbe": 0, "uRes": [1, 1],
+            "uStepK": 0.08, "uEscape2": 1600, "uMaxSteps": 360, "uProbe": 0, "uRes": [1, 1], "uEdgeAA": 1,
         }
-        self.composer = {"pixelRatio": None, "size": None}                                                 # l.363
-        self.bloom = {"strength": BLOOM_ARGS[2], "radius": BLOOM_ARGS[3], "threshold": BLOOM_ARGS[4]}     # l.365
-        self.state = dict(STATE)                                                                           # l.387
-        self.tan_half = math.tan(deg_to_rad(25))                                                           # l.398
-        self.resize()                                                                                      # l.420
-        self.fwd, self.right, self.up = Vec3(), Vec3(), Vec3()                                             # l.422
-        self.world_up = Vec3(0, 1, 0)                                                                      # l.423
-        self.hint_gone = False                                                                             # l.438-440
+        self.composer = {"pixelRatio": None, "size": None}                                                 # l.402
+        self.bloom = {"strength": BLOOM_ARGS[2], "radius": BLOOM_ARGS[3], "threshold": BLOOM_ARGS[4]}     # l.404
+        self.state = dict(STATE)                                                                           # l.427
+        self.tan_half = math.tan(deg_to_rad(25))                                                           # l.438
+        self.resize()                                                                                      # l.461
+        self.fwd, self.right, self.up = Vec3(), Vec3(), Vec3()                                             # l.463
+        self.world_up = Vec3(0, 1, 0)                                                                      # l.464
+        self.hint_gone = False                                                                             # l.479-481
         self.values = {k: v[3] for k, v in SLIDERS.items()}
         self.outputs = dict(OUTPUTS)
-        self.pointers = {}                                                                                 # l.455
-        self.pinch_start, self.pinch_dist0 = 0, 0                                                          # l.456
+        self.pointers = {}                                                                                 # l.496
+        self.pinch_start, self.pinch_dist0 = 0, 0                                                          # l.497
         self.panel_hidden, self.menu_expanded = True, "false"                                              # l.109, l.113
         self.pressed = dict(PRESSED)
-        self.last = now                                                                                    # l.539
+        self.last = now                                                                                    # l.580
 
-    def resize(self):                                                                                      # l.400-418
+    def resize(self):                                                                                      # l.440-459
         w, h = self.window["innerWidth"], self.window["innerHeight"]
         q = QUALITY[self.state["quality"]]
         pr = q["pr"](self.window)
@@ -388,9 +416,10 @@ class Page:
         u["uStepK"] = q["k"]
         u["uMaxSteps"] = q["steps"]
         u["uProbe"] = q["probe"]
+        u["uEdgeAA"] = q["edgeAA"]
         u["uRes"] = [max(1, js_round(w * pr)), max(1, js_round(h * pr))]
 
-    def update_camera(self):                                                                               # l.424-435
+    def update_camera(self):                                                                               # l.465-476
         st, u = self.state, self.uniforms
         az, el, dist = st["az"], st["el"], st["dist"]
         p = u["uCamPos"].set(math.cos(el) * math.sin(az), math.sin(el), math.cos(el) * math.cos(az)).multiply_scalar(dist)
@@ -403,7 +432,7 @@ class Page:
         esc = max(dist * 1.2, 40)
         u["uEscape2"] = esc * esc
 
-    # ---------- input: drag / arrows to orbit, wheel / pinch / plus-minus to zoom (l.437-499) ----------
+    # ---------- input: drag / arrows to orbit, wheel / pinch / plus-minus to zoom (l.478-540) ----------
     def touched(self, now):
         self.state["lastInput"] = now
         self.hint_gone = True
@@ -465,7 +494,7 @@ class Page:
         self.touched(now)
         return True
 
-    # ---------- panel (l.501-536) ----------
+    # ---------- panel (l.542-577) ----------
     def menu_click(self):
         opened = self.panel_hidden
         self.panel_hidden = not opened
@@ -501,7 +530,7 @@ class Page:
             self.outputs["expo-v"] = js_to_fixed(v, 2)
             self.renderer["toneMappingExposure"] = v
 
-    # ---------- loop (l.538-553) ----------
+    # ---------- loop (l.579-594) ----------
     def frame(self, now):
         st = self.state
         dt = min((now - self.last) / 1000, 0.1)
@@ -526,16 +555,16 @@ class Page:
 
 
 # ================================ SKY (the page's cube map, baked) ================================
-# The page's sky is the three.js "MilkyWay" cube map: six 1024 px JPG faces (l.353-356), read in the direction
+# The page's sky is the three.js "MilkyWay" cube map: six 1024 px JPG faces (l.392-395), read in the direction
 # cubeDir() gives. Python cannot decode JPEG, so --bake reads the faces as BMPs (`sips -s format bmp`) once and
 # writes SKY_DATA at the end of this file: an equirectangular map of the cube-map direction (longitude atan2(x, z),
 # latitude asin(y)), 512 x 256 texels of 0.7 degrees. Every cube texel is averaged into its texel in linear light
-# (the texture is sRGB, l.356, so the GPU filters it in linear light too), weighted by its solid angle. Brightness
+# (the texture is sRGB, l.395, so the GPU filters it in linear light too), weighted by its solid angle. Brightness
 # is kept at full resolution and colour at a quarter (stars are nearly white; the Milky Way's tint is broad), which
 # keeps the file under 300 KB.
 SKY_W, SKY_H = 512, 256
 CHROMA = 4
-FACES = ("px", "nx", "py", "ny", "pz", "nz")            # l.353, three.js order
+FACES = ("px", "nx", "py", "ny", "pz", "nz")            # l.392, three.js order
 
 
 def srgb_to_linear(c):
@@ -710,7 +739,7 @@ class Sky:
 
 
 # ================================ RENDER ================================
-# What the page's composer draws (l.357-367): the shader on a full-screen quad, UnrealBloomPass, OutputPass (ACES
+# What the page's composer draws (l.396-406): the shader on a full-screen quad, UnrealBloomPass, OutputPass (ACES
 # filmic at renderer.toneMappingExposure, then sRGB). One terminal cell is an upper half block: two square pixels.
 #
 # The light bending is the page's integrator, made fast without changing what it computes. Space around a
@@ -1303,6 +1332,9 @@ class Renderer:
 # ================================ checks: the twin dump ================================
 DUMP_W, DUMP_H = 960, 600          # the twin's window, CSS px (checks/js-twin.mjs uses the same)
 DUMP_SAMPLES = 10                  # shader pixels traced per frame, at positions that move every frame
+EDGE_SAMPLES = 3                   # and pixels on the shadow edge and photon ring, where main() casts its sub-pixel rays
+EDGE_TURNS = [(1.0, 0.0), (0.6, 0.8), (-0.8, 0.6), (0.0, -1.0), (0.8, -0.6), (-0.6, -0.8), (-1.0, 0.0)]   # directions round the hole
+EDGE_OFFSETS = [-1.2, 0.3, 1.0, 2.5, 5.5]   # pixels outside the shadow edge
 # The scripted events of the twin run, by frame (the same list is in checks/js-twin.mjs).
 EVENTS = {
     3: [("key", "ArrowLeft")], 5: [("key", "ArrowUp")], 6: [("key", "ArrowUp")], 8: [("key", "+")], 9: [("key", "=")],
@@ -1340,6 +1372,17 @@ def dump_now(n):
 def sample_uv(n, s):
     return (math.fmod(n * 0.6180339887498949 + s * 0.3819660112501051, 1.0),
             math.fmod(n * 0.7548776662466927 + s * 0.5698402909980532, 1.0))
+
+
+def edge_uv(u, n, s):
+    """A pixel on the hole's edge for this frame's camera. Only + - * / and sqrt, so both languages get the same bits."""
+    cx, cy, cz = u["uCamPos"]
+    d = math.sqrt(cx * cx + cy * cy + cz * cz)
+    k = n * EDGE_SAMPLES + s
+    b = 1 / math.sqrt(4 / 27 + 1 / (d * d * d)) + EDGE_OFFSETS[k % len(EDGE_OFFSETS)] * d * 2 * u["uTanHalf"] / u["uRes"][1]
+    r = b / math.sqrt(d * d - b * b) / u["uTanHalf"]
+    tx, ty = EDGE_TURNS[k % len(EDGE_TURNS)]
+    return 0.5 + 0.5 * r * tx / u["uAspect"], 0.5 + 0.5 * r * ty
 
 
 def dump_header():
@@ -1393,8 +1436,8 @@ def dump(frames):
         pg.frame(now)
         u = pg.shader_uniforms()
         px = []
-        for s in range(DUMP_SAMPLES):
-            uvx, uvy = sample_uv(n, s)
+        for s in range(DUMP_SAMPLES + EDGE_SAMPLES):
+            uvx, uvy = sample_uv(n, s) if s < DUMP_SAMPLES else edge_uv(u, n, s - DUMP_SAMPLES)
             log = []
 
             def sky(d, dx, dy):

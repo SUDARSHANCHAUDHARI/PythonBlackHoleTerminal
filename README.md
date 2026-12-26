@@ -10,23 +10,23 @@ PythonBlackHoleTerminal is the terminal version of the ThreeJS BlackHole. Every 
 
 ## Overview
 
-`blackhole.py` runs the same scene code as the three.js page, ported line for line from its twin, [ThreeJSBlackHole](https://github.com/SUDARSHANCHAUDHARI/ThreeJSBlackHole). From the fragment shader (lines 180-334): `hash13`, `vnoise`, `fbm`, `planckRGB`, `cubeDir`, `diskSample`, `accel`, `trace`, `rayFor` and `main`. From the script: `resize` (lines 400-418), `updateCamera` (lines 424-435), the input section with `touched`, `setDist`, `orbit`, the pointer, pinch, wheel and key handlers (lines 437-499), the panel (lines 501-536) and `frame` (lines 540-552). The three.js r170 math they use keeps the same operation order: `Vector3.set`, `multiplyScalar`, `negate`, `normalize`, `crossVectors`, `MathUtils.clamp` and `degToRad`, and the output's ACES filmic tone mapping and sRGB transfer. The page draws no random numbers, so every run is the same.
+`blackhole.py` runs the same scene code as the three.js page, ported line for line from its twin, [ThreeJSBlackHole](https://github.com/SUDARSHANCHAUDHARI/ThreeJSBlackHole). From the fragment shader (lines 180-372): `hash13`, `vnoise`, `fbm`, `planckRGB`, `cubeDir`, `diskSample`, `accel`, `trace`, `rayFor` and `main`. From the script: `resize` (lines 440-459), `updateCamera` (lines 465-476), the input section with `touched`, `setDist`, `orbit`, the pointer, pinch, wheel and key handlers (lines 478-540), the panel (lines 542-577) and `frame` (lines 581-593). The three.js r170 math they use keeps the same operation order: `Vector3.set`, `multiplyScalar`, `negate`, `normalize`, `crossVectors`, `MathUtils.clamp` and `degToRad`, and the output's ACES filmic tone mapping and sRGB transfer. The page draws no random numbers, so every run is the same.
 
 Each terminal cell is an upper half block `▀` with its own top and bottom colour, so every cell holds two square pixels and the frame reads as a small picture rather than letters. The sky is the page's own "MilkyWay" cube map, six 1024 px faces, baked into the file as a 512 x 256 equirectangular map: brightness at full size and colour at 128 x 64.
 
 ## Features
 
 - Black hole: Schwarzschild radius 1, the shadow edge at b = 3√3/2 = 2.598 rs. Light bending `accel` = -1.5 h² p / r⁵ (lines 248-251), leapfrog steps of `uStepK` x r, kept in 0.01..4 (lines 257-280).
-- Capture below r = 1, escape past max(1.2 x distance, 40) rs while moving outward (lines 265-266 and 433-434).
-- Gas disk: inner edge 3 rs (the innermost stable orbit), outer edge 14 rs, hottest ring 14000 K (lines 189-191). The gas turns at 0.7071 r^-1.5 rad per unit of time (line 231) and its clock wraps after 216 turns of the inner edge, about 2.8 hours (lines 396-397).
+- Capture below r = 1, escape past max(1.2 x distance, 40) rs while moving outward (lines 265-266 and 474-475).
+- Gas disk: inner edge 3 rs (the innermost stable orbit), outer edge 14 rs, hottest ring 14000 K (lines 189-191). The gas turns at 0.7071 r^-1.5 rad per unit of time (line 231) and its clock wraps after 216 turns of the inner edge, about 2.8 hours (lines 436-437).
 - Doppler beaming and gravitational redshift on the disk light, switchable (lines 238-243, panel lines 125-126).
-- Sky: the "MilkyWay" cube map (lines 351-356), gain 2.0 (line 199).
-- Camera: 50 degree vertical field of view, widened when the window is narrower than 1.1:1 (line 410). Starts at azimuth 0.6, elevation 0.12 rad, distance 22 rs (line 387). Distance 6..60 rs, elevation within ±1.45 rad (line 388).
-- Orbit: 0.08 rad per arrow key (line 488), 0.005 rad per dragged pixel (line 472). Zoom: x 1.1 per `+` or `-` (lines 492-493).
-- After 4 s without input the camera drifts round at 0.04 rad/s (line 546). Frame step capped at 0.1 s (line 541).
-- Quality (lines 370-386): Fast (pixel ratio 0.5, step 0.12 r, 220 steps), Balanced (1, 0.08 r, 360 steps), Sharp (1.5, 0.06 r, 500 steps, plus two probe rays per pixel for the sky's level of detail).
+- Sky: the "MilkyWay" cube map (lines 390-395), gain 2.0 (line 199).
+- Camera: 50 degree vertical field of view, widened when the window is narrower than 1.1:1 (line 450). Starts at azimuth 0.6, elevation 0.12 rad, distance 22 rs (line 427). Distance 6..60 rs, elevation within ±1.45 rad (line 428).
+- Orbit: 0.08 rad per arrow key (line 529), 0.005 rad per dragged pixel (line 513). Zoom: x 1.1 per `+` or `-` (lines 533-534).
+- After 4 s without input the camera drifts round at 0.04 rad/s (line 587). Frame step capped at 0.1 s (line 582).
+- Quality (lines 409-426): Fast (pixel ratio 0.5, step 0.12 r, 220 steps), Balanced (1, 0.08 r, 360 steps), Sharp (1.5, 0.06 r, 500 steps, plus two probe rays per pixel for the sky's level of detail).
 - Panel sliders (lines 137-140): Distance 6..60 in steps of 0.5, Gas speed 0..4 in steps of 0.1, Glow 0..2 in steps of 0.05, Exposure 0.3..3 in steps of 0.05.
-- Post-processing: bloom with strength 0.8, radius 0.6 and threshold 0.6 (line 365), then ACES filmic tone mapping at exposure 1.1 (lines 169-170).
+- Post-processing: bloom with strength 0.8, radius 0.6 and threshold 0.6 (line 404), then ACES filmic tone mapping at exposure 1.1 (lines 169-170).
 - Status lines: gas disk, Doppler, quality, distance, gas speed, glow and exposure; then the time, the frame rate and the keys.
 - Follows the terminal size and rebuilds its tables on resize, down to a 40 × 16 minimum. The frame loop is capped at 30 fps; below 12 fps it traces at half width and goes back above 22 fps.
 - A snapshot mode (`--at`) that prints one plain-text frame and exits, with the size settable through `COLUMNS` and `LINES`.
@@ -82,6 +82,7 @@ The mouse wheel is ignored; use `+` and `-` to zoom.
 
 - **Scene code.** The page's shader functions and its script are ported line for line. `checks/js-twin.mjs` compiles the page's own GLSL to JavaScript, runs it and the page's script for 240 frames of scripted input (keys, drags, a pinch, the wheel, every panel control, two resizes), and compares 36,999 values with this program: they match to 3e-11.
 - **Rays.** The hole is round, so every ray stays in its own plane and its path depends only on the angle between it and the line to the hole. The program traces 1024 such paths once, then places each pixel's ray on its plane and finds where it crosses the disk. Orbiting sideways around the hole's axis only turns the disk and the sky, so the drift and the left and right keys cost no new tracing; changing the height places the pixels on their planes again, and changing the distance traces the 1024 paths again.
+- **Edge.** The page smooths the shadow edge and the photon ring with four extra rays per pixel on Balanced and Sharp. That code is ported and checked by the twin, but the terminal picture does not use it: it traces one ray per terminal pixel.
 - **Gas.** The disk's noise is looked up in a 128 x 640 table of the page's `fbm` in radius and angle. Against the page's own `trace()` for every pixel, the disk colour is within 3% (median) and 10% (90% of pixels).
 - **Sky and glow.** The sky reads the baked map at the level of detail the page's quad derivatives or probe rays would pick. The glow follows three.js `UnrealBloomPass`: five Gaussian blurs on halved grids, sized as on a 1920 pixel wide window. ACES and the sRGB curve are three.js r170's, checked by the twin.
 - **Speed.** At 120 × 40 on an M4 Pro, uncapped: about 39 fps on Balanced, 41 fps on Fast and 26 fps on Sharp. The live program is capped at 30 fps.

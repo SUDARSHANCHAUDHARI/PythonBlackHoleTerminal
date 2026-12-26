@@ -5,7 +5,8 @@
 //    wheel and key handlers), the whole panel section and the loop's frame(), with stub DOM elements built from the
 //    page's own markup. A scripted run of FRAMES frames fires the same events as blackhole.py's EVENTS.
 //  - The page's fragment shader: its GLSL is compiled to JavaScript below (a small compiler for the subset the
-//    shader uses) and main() is run for DUMP_SAMPLES pixels every frame with that frame's uniforms. The sky read is
+//    shader uses) and main() is run for DUMP_SAMPLES pixels every frame with that frame's uniforms, plus
+//    EDGE_SAMPLES pixels on the shadow edge, where main() casts its four sub-pixel rays. The sky read is
 //    a stub that returns the lookup direction and logs it (and the probe gradients), so everything up to the
 //    texture fetch is compared.
 //  - three.js r170's own ACESFilmicToneMapping and sRGBTransferOETF, cut from checks/vendor/three.module.js and
@@ -201,7 +202,7 @@ function compileGLSL(src, extraGlobals = []) {
     let e = primary();
     for (;;) {
       if (is('.')) { next(); e = { c: `R.sw(${e.c}, '${next().v}')` }; }
-      else if (is('[')) { next(); const i = expr(); expect(']'); e = { c: `${e.c}[${i.c}]` }; }
+      else if (is('[')) { next(); const i = expr(); expect(']'); e = { c: `${e.c}[${i.c}]`, lv: e.lv }; }
       else if (is('++') || is('--')) { e = { c: `(${e.c}${next().v})` }; }
       else return e;
     }
@@ -253,7 +254,9 @@ function compileGLSL(src, extraGlobals = []) {
     const parts = [];
     for (;;) {
       const name = next().v;
-      if (is('=')) { next(); parts.push(`${name} = ${assign().c}`); } else parts.push(name);
+      if (is('=')) { next(); parts.push(`${name} = ${assign().c}`); }
+      else if (is('[')) { next(); parts.push(`${name} = Array(${expr().c})`); expect(']'); }
+      else parts.push(name);
       if (is(',')) { next(); continue; }
       break;
     }
@@ -462,6 +465,9 @@ function buildPage() {
 // ---------------------------------------------------------------- the scripted run (blackhole.py EVENTS)
 const DUMP_W = 960, DUMP_H = 600;  // blackhole.py DUMP_W, DUMP_H
 const DUMP_SAMPLES = 10;           // blackhole.py DUMP_SAMPLES
+const EDGE_SAMPLES = 3;            // blackhole.py EDGE_SAMPLES, EDGE_TURNS, EDGE_OFFSETS
+const EDGE_TURNS = [[1, 0], [0.6, 0.8], [-0.8, 0.6], [0, -1], [0.8, -0.6], [-0.6, -0.8], [-1, 0]];
+const EDGE_OFFSETS = [-1.2, 0.3, 1, 2.5, 5.5];
 const EVENTS = {
   3: [['key', 'ArrowLeft']], 5: [['key', 'ArrowUp']], 6: [['key', 'ArrowUp']], 8: [['key', '+']], 9: [['key', '=']],
   11: [['key', '_']], 12: [['key', 'x']], 14: [['key', '-']],
@@ -480,6 +486,16 @@ const EVENTS = {
 };
 const dumpNow = (n) => n * (1000 / 30) + 200 * Math.floor(n / 37);
 const sampleUv = (n, s) => [(n * 0.6180339887498949 + s * 0.3819660112501051) % 1, (n * 0.7548776662466927 + s * 0.5698402909980532) % 1];
+// blackhole.py edge_uv: a pixel on the hole's edge for this frame's camera.
+function edgeUv(n, s) {
+  const [cx, cy, cz] = U.uCamPos;
+  const d = Math.sqrt(cx * cx + cy * cy + cz * cz);
+  const k = n * EDGE_SAMPLES + s;
+  const b = 1 / Math.sqrt(4 / 27 + 1 / (d * d * d)) + EDGE_OFFSETS[k % EDGE_OFFSETS.length] * d * 2 * U.uTanHalf / U.uRes[1];
+  const r = b / Math.sqrt(d * d - b * b) / U.uTanHalf;
+  const [tx, ty] = EDGE_TURNS[k % EDGE_TURNS.length];
+  return [0.5 + 0.5 * r * tx / U.uAspect, 0.5 + 0.5 * r * ty];
+}
 
 function fire(pg, ev) {
   const [kind, a, b, c] = ev;
@@ -540,8 +556,8 @@ function run(frames) {
     for (const k of Object.keys(u)) U[k] = u[k].value && u[k].value.isVector3 ? vec(u[k].value)
       : u[k].value && u[k].value.isVector2 ? [u[k].value.x, u[k].value.y] : u[k].value;
     const px = [];
-    for (let s = 0; s < DUMP_SAMPLES; s++) {
-      const [x, y] = sampleUv(n, s);
+    for (let s = 0; s < DUMP_SAMPLES + EDGE_SAMPLES; s++) {
+      const [x, y] = s < DUMP_SAMPLES ? sampleUv(n, s) : edgeUv(n, s - DUMP_SAMPLES);
       U.vUv = [x, y];
       skyLog = [];
       shader.main();
@@ -619,7 +635,10 @@ if (CONTROL) console.log("control run: the page's gas speed is nudged by 1e-6 at
 const py = python(['--dump', String(FRAMES)]);
 const ok1 = compare('shader functions (hash13, vnoise, fbm, planckRGB, cubeDir, accel, diskSample) and r170 ACES + sRGB', [header()], [py[0]]);
 const js = run(FRAMES);
-const ok2 = compare(`--dump ${FRAMES}: resize, updateCamera, input, panel, frame() and the shader's main() on ${DUMP_SAMPLES} pixels a frame`, js, py.slice(1));
+const ok2 = compare(`--dump ${FRAMES}: resize, updateCamera, input, panel, frame() and the shader's main() on ${DUMP_SAMPLES + EDGE_SAMPLES} pixels a frame`, js, py.slice(1));
 const traced = js.reduce((a, f) => a + f.px.length, 0);
-console.log(`      ${FRAMES} frames, ${traced} pixels traced through main(), ${randomCalls} Math.random calls by the page`);
+// main() reads the sky once itself; more reads come from the sub-pixel rays that got away.
+const edge = js.reduce((a, f) => a + f.px.filter((p) => p[5].length > 1).length, 0);
+if (!edge) fail2('no sampled pixel reached the shadow edge antialiasing in main()');
+console.log(`      ${FRAMES} frames, ${traced} pixels traced through main(), ${edge} of them antialiased on the shadow edge, ${randomCalls} Math.random calls by the page`);
 process.exit(ok1 && ok2 ? 0 : 1);
